@@ -11,7 +11,7 @@ main(int argc, char *argv[])
   }
 
   int ticks = atoi(argv[1]);
-  sleep(ticks);
+  pause(ticks);
 
   exit(0);
 }
