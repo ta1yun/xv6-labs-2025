@@ -5,6 +5,11 @@
 .section .text
 .global _entry
 _entry:
+        # OpenSBI passes a0=hartid, a1=DTB pointer. Save DTB before a1 is clobbered.
+        bnez a0, 1f
+        la t0, dtb_pa
+        sd a1, 0(t0)
+1:
         # set up a stack for C.
         # stack0 is declared in start.c,
         # with a 4096-byte stack per CPU.

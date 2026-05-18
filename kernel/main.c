@@ -16,6 +16,9 @@ main()
     printf("\n");
     printf("xv6 kernel is booting\n");
     printf("\n");
+    extern uint64 phystop;
+    uint64 memsize = dtb_mem_size();
+    phystop = memsize ? KERNBASE + memsize : PHYSTOP;
     kinit();         // physical page allocator
     kvminit();       // create kernel page table
     kvminithart();   // turn on paging

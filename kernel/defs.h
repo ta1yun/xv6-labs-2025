@@ -55,6 +55,9 @@ int             writei(struct inode*, int, uint64, uint, uint);
 void            itrunc(struct inode*);
 void            ireclaim(int);
 
+// dtb.c
+uint64          dtb_mem_size(void);
+
 // kalloc.c
 void*           kalloc(void);
 void            kfree(void *);

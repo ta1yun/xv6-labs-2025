@@ -10,6 +10,7 @@ U=user
 
 OBJS = \
   $K/entry.o \
+  $K/dtb.o \
   $K/kalloc.o \
   $K/string.o \
   $K/main.o \
@@ -196,6 +197,7 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sleep\
+	$U/_sixfive\
 
 
 
