@@ -107,6 +107,12 @@ sys_uptime(void)
 }
 
 uint64
+sys_freemem(void)
+{
+  return kfreemem();
+}
+
+uint64
 sys_sleep(void)
 {
   int n;

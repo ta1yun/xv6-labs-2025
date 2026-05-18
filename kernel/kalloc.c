@@ -62,6 +62,21 @@ kfree(void *pa)
   release(&kmem.lock);
 }
 
+uint64
+kfreemem(void)
+{
+  struct run *r;
+  uint64 n = 0;
+  acquire(&kmem.lock);
+  r = kmem.freelist;
+  while(r) {
+    n++;
+    r = r->next;
+  }
+  release(&kmem.lock);
+  return n * PGSIZE;
+}
+
 // Allocate one 4096-byte page of physical memory.
 // Returns a pointer that the kernel can use.
 // Returns 0 if the memory cannot be allocated.
