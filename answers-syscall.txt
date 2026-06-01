@@ -1,0 +1,1 @@
+The sandbox syscall (interpose) restricts which syscalls child processes can make. It works by storing a bitmask and a path exception in the proc struct, checked in the syscall dispatcher. The attack exploits that freed pages retain content (LAB_SYSCALL disables junk-fill), so sbrk() recovers former secret pages.

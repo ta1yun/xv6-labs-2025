@@ -101,6 +101,7 @@ extern uint64 sys_unlink(void);
 extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
+extern uint64 sys_interpose(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -126,6 +127,7 @@ static uint64 (*syscalls[])(void) = {
 [SYS_link]    sys_link,
 [SYS_mkdir]   sys_mkdir,
 [SYS_close]   sys_close,
+[SYS_interpose] sys_interpose,
 };
 
 void
@@ -136,9 +138,39 @@ syscall(void)
 
   num = p->trapframe->a7;
   if(num > 0 && num < NELEM(syscalls) && syscalls[num]) {
-    // Use num to lookup the system call function for num, call it,
-    // and store its return value in p->trapframe->a0
-    p->trapframe->a0 = syscalls[num]();
+    if(p->sandbox_active && ((p->sandbox_mask >> num) & 1)) {
+      if(num == SYS_exec) {
+        char path[128];
+        if(argstr(0, path, sizeof(path)) >= 0 &&
+           strncmp(path, p->sandbox_path, sizeof(path)) == 0) {
+          p->trapframe->a0 = syscalls[num]();
+        } else if(strncmp(p->sandbox_path, "-", 2) == 0) {
+          p->trapframe->a0 = -1;
+        } else {
+          setkilled(p);
+          p->trapframe->a0 = -1;
+        }
+      } else {
+        int allowed = 0;
+        if(strncmp(p->sandbox_path, "-", 2) != 0) {
+          if(strncmp(p->name, p->sandbox_path, sizeof(p->sandbox_path)) == 0)
+            allowed = 1;
+          if(!allowed) {
+            uint64 argval;
+            argaddr(0, &argval);
+            if(argval >= PGSIZE && argval < p->sz) {
+              char path[128];
+              if(argstr(0, path, sizeof(path)) >= 0 &&
+                 strncmp(path, p->sandbox_path, sizeof(path)) == 0)
+                allowed = 1;
+            }
+          }
+        }
+        p->trapframe->a0 = allowed ? syscalls[num]() : -1;
+      }
+    } else {
+      p->trapframe->a0 = syscalls[num]();
+    }
   } else {
     printf("%d %s: unknown sys call %d\n",
             p->pid, p->name, num);

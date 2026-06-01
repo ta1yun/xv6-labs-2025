@@ -93,6 +93,22 @@ sys_kill(void)
   return kkill(pid);
 }
 
+uint64
+sys_interpose(void)
+{
+  int mask;
+  char path[128];
+  struct proc *p = myproc();
+
+  argint(0, &mask);
+  if(argstr(1, path, sizeof(path)) < 0)
+    return -1;
+  p->sandbox_mask = mask;
+  safestrcpy(p->sandbox_path, path, sizeof(p->sandbox_path));
+  p->sandbox_active = 1;
+  return 0;
+}
+
 // return how many clock tick interrupts have occurred
 // since start.
 uint64
