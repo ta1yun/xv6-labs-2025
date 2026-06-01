@@ -140,14 +140,6 @@ found:
     return 0;
   }
 
-  // Per-process kernel page table.
-  p->kpagetable = proc_kvminit(p);
-  if(p->kpagetable == 0){
-    freeproc(p);
-    release(&p->lock);
-    return 0;
-  }
-
   // Set up new context to start executing at forkret,
   // which returns to user space.
   memset(&p->context, 0, sizeof(p->context));
@@ -169,9 +161,6 @@ freeproc(struct proc *p)
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
   p->pagetable = 0;
-  if(p->kpagetable)
-    proc_free_kpagetable(p->kpagetable);
-  p->kpagetable = 0;
   p->sz = 0;
   p->pid = 0;
   p->parent = 0;
@@ -255,14 +244,11 @@ growproc(int n)
 
   sz = p->sz;
   if(n > 0){
-    if((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0)
+    if((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0) {
       return -1;
-    if(uvm_map_into_kernel(p->kpagetable, p->pagetable, p->sz, sz) < 0)
-      return -1;
+    }
   } else if(n < 0){
-    uint64 newsz = sz + n;
-    uvm_unmap_from_kernel(p->kpagetable, sz, newsz);
-    sz = uvmdealloc(p->pagetable, sz, newsz);
+    sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
   p->sz = sz;
   return 0;
@@ -289,13 +275,6 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
-
-  // Mirror user pages into child's kernel page table.
-  if(uvm_map_into_kernel(np->kpagetable, np->pagetable, 0, np->sz) < 0){
-    freeproc(np);
-    release(&np->lock);
-    return -1;
-  }
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -471,10 +450,7 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
-        w_satp(MAKE_SATP(p->kpagetable));
-        sfence_vma();
         swtch(&c->context, &p->context);
-        kvminithart();  // restore global kernel page table
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.

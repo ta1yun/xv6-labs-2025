@@ -153,17 +153,13 @@ syscall(void)
       } else {
         int allowed = 0;
         if(strncmp(p->sandbox_path, "-", 2) != 0) {
-          if(strncmp(p->name, p->sandbox_path, sizeof(p->sandbox_path)) == 0)
-            allowed = 1;
-          if(!allowed) {
-            uint64 argval;
-            argaddr(0, &argval);
-            if(argval >= PGSIZE && argval < p->sz) {
-              char path[128];
-              if(argstr(0, path, sizeof(path)) >= 0 &&
-                 strncmp(path, p->sandbox_path, sizeof(path)) == 0)
-                allowed = 1;
-            }
+          uint64 argval;
+          argaddr(0, &argval);
+          if(argval >= PGSIZE && argval < p->sz) {
+            char argpath[128];
+            if(argstr(0, argpath, sizeof(argpath)) >= 0 &&
+               strncmp(argpath, p->sandbox_path, sizeof(p->sandbox_path)) == 0)
+              allowed = 1;
           }
         }
         p->trapframe->a0 = allowed ? syscalls[num]() : -1;

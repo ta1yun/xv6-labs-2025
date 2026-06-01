@@ -33,7 +33,6 @@ kexec(char *path, char **argv)
   struct inode *ip;
   struct proghdr ph;
   pagetable_t pagetable = 0, oldpagetable;
-  pagetable_t newkpgtbl = 0, oldkpgtbl;
   struct proc *p = myproc();
 
   begin_op();
@@ -128,33 +127,17 @@ kexec(char *path, char **argv)
       last = s+1;
   safestrcpy(p->name, last, sizeof(p->name));
     
-  // Build per-process kernel page table for new image.
-  if((newkpgtbl = proc_kvminit(p)) == 0)
-    goto bad;
-  if(uvm_map_into_kernel(newkpgtbl, pagetable, 0, sz) < 0)
-    goto bad;
-
   // Commit to the user image.
   oldpagetable = p->pagetable;
-  oldkpgtbl = p->kpagetable;
   p->pagetable = pagetable;
-  p->kpagetable = newkpgtbl;
   p->sz = sz;
   p->trapframe->epc = elf.entry;  // initial program counter = main
   p->trapframe->sp = sp; // initial stack pointer
-
-  // Switch to new kernel page table before freeing the old one.
-  w_satp(MAKE_SATP(p->kpagetable));
-  sfence_vma();
-
   proc_freepagetable(oldpagetable, oldsz);
-  proc_free_kpagetable(oldkpgtbl);
 
   return argc; // this ends up in a0, the first argument to main(argc, argv)
 
  bad:
-  if(newkpgtbl)
-    proc_free_kpagetable(newkpgtbl);
   if(pagetable)
     proc_freepagetable(pagetable, sz);
   if(ip){

@@ -160,92 +160,6 @@ kvmmap(pagetable_t kpgtbl, uint64 va, uint64 pa, uint64 sz, int perm)
     panic("kvmmap");
 }
 
-// Create a per-process kernel page table with kernel mappings
-// and this process's kstack, but no user mappings yet.
-pagetable_t
-proc_kvminit(struct proc *p)
-{
-  pagetable_t kpgtbl = (pagetable_t)kalloc();
-  if(kpgtbl == 0)
-    return 0;
-  memset(kpgtbl, 0, PGSIZE);
-
-  kvmmap(kpgtbl, UART0,    UART0,    PGSIZE,                PTE_R | PTE_W);
-  kvmmap(kpgtbl, VIRTIO0,  VIRTIO0,  PGSIZE,                PTE_R | PTE_W);
-  kvmmap(kpgtbl, PLIC,     PLIC,     0x4000000,             PTE_R | PTE_W);
-  kvmmap(kpgtbl, KERNBASE, KERNBASE, (uint64)etext-KERNBASE, PTE_R | PTE_X);
-  kvmmap(kpgtbl, (uint64)etext, (uint64)etext, PHYSTOP-(uint64)etext, PTE_R | PTE_W);
-  kvmmap(kpgtbl, TRAMPOLINE, (uint64)trampoline, PGSIZE,    PTE_R | PTE_X);
-
-  // Map this process's kernel stack (already allocated in global kernel page table).
-  // Use walk() directly since kstacks don't have PTE_U (walkaddr would return 0).
-  pte_t *pte = walk(kernel_pagetable, p->kstack, 0);
-  if(pte == 0 || (*pte & PTE_V) == 0)
-    panic("proc_kvminit: kstack");
-  kvmmap(kpgtbl, p->kstack, PTE2PA(*pte), PGSIZE, PTE_R | PTE_W);
-
-  return kpgtbl;
-}
-
-// Recursively free page table pages without freeing the physical
-// pages they map (used to free per-process kernel page tables).
-static void
-freewalk_nophy(pagetable_t pagetable)
-{
-  for(int i = 0; i < 512; i++){
-    pte_t pte = pagetable[i];
-    if((pte & PTE_V) && (pte & (PTE_R|PTE_W|PTE_X)) == 0){
-      uint64 child = PTE2PA(pte);
-      freewalk_nophy((pagetable_t)child);
-      pagetable[i] = 0;
-    } else if(pte & PTE_V){
-      pagetable[i] = 0;  // leaf: clear without freeing physical page
-    }
-  }
-  kfree((void*)pagetable);
-}
-
-void
-proc_free_kpagetable(pagetable_t kpgtbl)
-{
-  freewalk_nophy(kpgtbl);
-}
-
-// Mirror user pages (VA oldsz..newsz) from upgtbl into kpgtbl
-// so the kernel can access user memory directly.
-// Physical pages are shared; kpgtbl does not own them.
-int
-uvm_map_into_kernel(pagetable_t kpgtbl, pagetable_t upgtbl, uint64 oldsz, uint64 newsz)
-{
-  pte_t *pte;
-  uint64 va;
-
-  if(newsz > PLIC)
-    return -1;
-
-  for(va = PGROUNDUP(oldsz); va < newsz; va += PGSIZE){
-    if((pte = walk(upgtbl, va, 0)) == 0)
-      panic("uvm_map_into_kernel: walk");
-    if((*pte & PTE_V) == 0)
-      panic("uvm_map_into_kernel: pte not valid");
-    uint64 pa = PTE2PA(*pte);
-    uint64 flags = PTE_FLAGS(*pte) & ~PTE_U;
-    if(mappages(kpgtbl, va, PGSIZE, pa, flags) < 0)
-      return -1;
-  }
-  return 0;
-}
-
-// Unmap user pages (newsz..oldsz) from kpgtbl without freeing physical memory.
-void
-uvm_unmap_from_kernel(pagetable_t kpgtbl, uint64 oldsz, uint64 newsz)
-{
-  if(PGROUNDUP(newsz) < PGROUNDUP(oldsz)){
-    int npages = (PGROUNDUP(oldsz) - PGROUNDUP(newsz)) / PGSIZE;
-    uvmunmap(kpgtbl, PGROUNDUP(newsz), npages, 0);
-  }
-}
-
 // Create PTEs for virtual addresses starting at va that refer to
 // physical addresses starting at pa.
 // va and size MUST be page-aligned.
@@ -507,7 +421,25 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 int
 copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 {
-  memmove(dst, (void*)srcva, len);
+  uint64 n, va0, pa0;
+  
+  while(len > 0){
+    va0 = PGROUNDDOWN(srcva);
+    pa0 = walkaddr(pagetable, va0);
+    if(pa0 == 0) {
+      if((pa0 = vmfault(pagetable, va0, 0)) == 0) {
+        return -1;
+      }
+    }
+    n = PGSIZE - (srcva - va0);
+    if(n > len)
+      n = len;
+    memmove(dst, (void *)(pa0 + (srcva - va0)), n);
+
+    len -= n;
+    dst += n;
+    srcva = va0 + PGSIZE;
+  }
   return 0;
 }
 
@@ -518,16 +450,40 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 int
 copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 {
-  char *s = (char*)srcva;
-  uint64 i;
-  for(i = 0; i < max; i++){
-    if(s[i] == '\0'){
-      dst[i] = '\0';
-      return 0;
+  uint64 n, va0, pa0;
+  int got_null = 0;
+
+  while(got_null == 0 && max > 0){
+    va0 = PGROUNDDOWN(srcva);
+    pa0 = walkaddr(pagetable, va0);
+    if(pa0 == 0)
+      return -1;
+    n = PGSIZE - (srcva - va0);
+    if(n > max)
+      n = max;
+
+    char *p = (char *) (pa0 + (srcva - va0));
+    while(n > 0){
+      if(*p == '\0'){
+        *dst = '\0';
+        got_null = 1;
+        break;
+      } else {
+        *dst = *p;
+      }
+      --n;
+      --max;
+      p++;
+      dst++;
     }
-    dst[i] = s[i];
+
+    srcva = va0 + PGSIZE;
   }
-  return -1;
+  if(got_null){
+    return 0;
+  } else {
+    return -1;
+  }
 }
 
 

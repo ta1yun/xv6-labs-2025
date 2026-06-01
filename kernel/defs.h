@@ -169,10 +169,6 @@ int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
 int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, int);
-pagetable_t     proc_kvminit(struct proc *);
-void            proc_free_kpagetable(pagetable_t);
-int             uvm_map_into_kernel(pagetable_t, pagetable_t, uint64, uint64);
-void            uvm_unmap_from_kernel(pagetable_t, uint64, uint64);
 
 // plic.c
 void            plicinit(void);
